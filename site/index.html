@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FeeProof - fee receipts nobody can lose</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/ethers/6.13.4/ethers.umd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<style>
+:root{--paper:#eef2f6;--card:#fbfcfd;--ink:#12263f;--mut:#5a6b80;--line:#c9d3df;--ok:#17714f;--bad:#b3261e;--warn:#8a5a00;--navy:#12263f}
+@media(prefers-color-scheme:dark){:root{--paper:#0e1824;--card:#15233a;--ink:#e8eef7;--mut:#93a4bb;--line:#2c3f5c;--ok:#4cd6a0;--bad:#ff8f86;--warn:#ffd27a;--navy:#e8eef7}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.5 system-ui,Segoe UI,sans-serif}
+main{max-width:920px;margin:0 auto;padding:20px 16px 60px}
+h1,h2,h3{font-family:Georgia,'Times New Roman',serif;margin:0}
+h1{font-size:2rem}h2{font-size:1.35rem;margin-bottom:6px}
+.lead{color:var(--mut);margin:4px 0 16px;max-width:62ch}
+.card{background:var(--card);border:1px solid var(--line);border-radius:6px;padding:16px;margin:14px 0}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:end}
+.row>*{flex:1 1 220px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
+label{display:block;font-size:.85rem;color:var(--mut)}
+input,select{width:100%;margin-top:3px;padding:9px;border:1px solid var(--line);border-radius:4px;background:var(--paper);color:var(--ink);font:inherit}
+button{padding:10px 16px;border:0;border-radius:4px;background:var(--navy);color:var(--paper);font:inherit;font-weight:600;cursor:pointer}
+button.alt{background:transparent;color:var(--ink);border:1px solid var(--line)}
+button:focus-visible,input:focus-visible,select:focus-visible,a:focus-visible{outline:3px solid #e84142;outline-offset:2px}
+nav{display:flex;gap:6px;flex-wrap:wrap;margin-top:14px}
+nav button{background:transparent;color:var(--ink);border:1px solid var(--line)}
+nav button.on{background:var(--navy);color:var(--paper)}
+.tab{display:none}.tab.on{display:block}
+.msg{margin-top:12px;padding:10px 12px;border-left:4px solid var(--line);background:var(--paper);word-break:break-word}
+.msg:empty{display:none}
+.msg.ok{border-color:var(--ok)}.msg.bad{border-color:var(--bad)}.msg.warn{border-color:var(--warn)}
+table{width:100%;border-collapse:collapse;margin-top:10px}
+th,td{border:1px solid var(--line);padding:8px;text-align:left;vertical-align:top}
+td small{display:block;color:var(--mut);margin-top:4px}
+.stamp{display:inline-block;font-weight:800;letter-spacing:.04em;padding:2px 8px;border:2px solid;border-radius:4px;transform:rotate(-3deg);font-size:.85rem}
+.stamp.ok{color:var(--ok)}.stamp.bad{color:var(--bad)}.stamp.none{color:var(--mut);border-style:dashed;font-weight:600}
+.big{font-size:1.5rem;padding:10px 18px;transform:rotate(-2deg)}
+.fp{font:12px/1.4 ui-monospace,Consolas,monospace;color:var(--mut);word-break:break-all}
+header .addr{font-size:.85rem;color:var(--mut)}
+details{margin-top:18px;color:var(--mut)}
+@media print{.tab,header .noprint,nav,details,.noprint{display:none!important}#t-clear{display:block!important}body{background:#fff;color:#000}}
+</style>
+</head>
+<body>
+<main>
+<header>
+  <h1>FeeProof</h1>
+  <p class="lead">Every fee payment gets a tamper-proof stamp on the Avalanche Fuji testnet, so a lost bank slip never blocks your clearance.</p>
+  <div class="card noprint">
+    <div class="row">
+      <label>FeeProof contract address (from Remix)
+        <input id="addr" placeholder="0x... full 42-character address">
+      </label>
+      <button id="saveAddr" class="alt">Save address</button>
+      <button id="connect">Connect MetaMask</button>
+    </div>
+    <div class="addr" id="who">Not connected. Viewing and verifying work without a wallet; adding receipts needs the admin wallet.</div>
+    <div id="msgTop" class="msg"></div>
+  </div>
+</header>
+
+<nav class="noprint">
+  <button data-tab="admin" class="on">Add receipt</button>
+  <button data-tab="student">My fee records</button>
+  <button data-tab="clear">Clearance report</button>
+  <button data-tab="verify">Verify a receipt</button>
+</nav>
+
+<section id="t-admin" class="tab on card">
+  <h2>Bank or university: record a payment</h2>
+  <p class="lead">Only the admin wallet can do this. Only a fingerprint of the receipt goes on-chain; names and amounts stay in this browser.</p>
+  <div id="formA"></div>
+  <p><button id="btnAdd">Add receipt to blockchain</button></p>
+  <div id="adminMsg" class="msg"></div>
+</section>
+
+<section id="t-student" class="tab card">
+  <h2>Student: check your fee records</h2>
+  <div class="row"><label>Student ID<input id="sId" placeholder="e.g. STU001"></label><button id="btnStudent">Show my records</button></div>
+  <div id="sMsg" class="msg"></div><div id="sOut"></div>
+</section>
+
+<section id="t-clear" class="tab card">
+  <div class="noprint">
+    <h2>Clearance office: one-click report</h2>
+    <div class="row"><label>Student ID<input id="cId" placeholder="e.g. STU001"></label>
+    <label><input type="checkbox" id="noHostel" style="width:auto"> Student never lived in hostel</label>
+    <button id="btnClear">Generate report</button></div>
+    <div id="cMsg" class="msg"></div>
+  </div>
+  <div id="cOut"></div>
+</section>
+
+<section id="t-verify" class="tab card">
+  <h2>Verify any receipt</h2>
+  <p class="lead">Enter the receipt details exactly as paid. Change even one digit and the stamp disappears.</p>
+  <div id="formV"></div>
+  <p><button id="btnVerify">Verify</button> <button id="btnLast" class="alt">Fill with last added receipt</button></p>
+  <div id="vOut"></div>
+</section>
+
+<details class="noprint"><summary>How it works</summary>
+<p>A receipt is turned into a short fingerprint (a hash). Changing one letter or digit gives a completely different fingerprint. The fingerprint is stored on the blockchain, where the bank, the university and the student cannot edit or delete it. Personal details never leave this browser.</p></details>
+</main>
+
+<script src="config.js"></script>
+<script>
+// ---------- Settings ----------
+const FUJI={chainId:'0xa869',chainName:'Avalanche Fuji C-Chain',rpcUrls:['https://api.avax-test.network/ext/bc/C/rpc'],nativeCurrency:{name:'AVAX',symbol:'AVAX',decimals:18},blockExplorerUrls:['https://testnet.snowtrace.io']};
+const DEFAULT_ADDRESS=(window.FEEPROOF_ADDRESS||'').trim(); // set in config.js, or paste it in the box on the page
+const ABI=['function addReceipt(bytes32 receiptHash)','function admin() view returns (address)','function verify(bytes32 receiptHash) view returns (bool, uint256)'];
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const readProvider=new ethers.JsonRpcProvider(FUJI.rpcUrls[0],43113);
+const getAddr=()=>(localStorage.getItem('fp_addr')||DEFAULT_ADDRESS).trim();
+const validAddr=()=>ethers.isAddress(getAddr());
+const readC=()=>new ethers.Contract(getAddr(),ABI,readProvider);
+let signer=null,account=null;
+
+function msg(id,html,kind){const el=$(id);el.className='msg '+(kind||'');el.innerHTML=html;}
+function nice(e){
+  const t=String(e.reason||e.shortMessage||e.message||e);
+  if(e.code===4001||e.code==='ACTION_REJECTED')return 'You rejected the transaction in MetaMask.';
+  if(/Only admin/i.test(t))return 'Only the admin wallet (the one that deployed the contract) can add receipts.';
+  if(/Already added/i.test(t))return 'This receipt is already recorded on the blockchain.';
+  if(/insufficient funds/i.test(t))return 'Not enough test AVAX for gas. Use the Fuji faucet.';
+  return esc(t);
+}
+function needAddr(id){if(validAddr())return false;msg(id,'Paste your full FeeProof contract address in the box at the top, then press Save address.','warn');return true;}
+
+// ---------- Receipts (details in browser, only hash on chain) ----------
+const load=()=>JSON.parse(localStorage.getItem('fp_receipts')||'[]');
+const store=a=>localStorage.setItem('fp_receipts',JSON.stringify(a));
+const hashOf=r=>ethers.keccak256(ethers.toUtf8Bytes([r.studentId,r.semester,r.feeType,r.amount,r.date].join('|')));
+function upsert(r){const a=load().filter(x=>!(x.studentId===r.studentId&&x.semester===r.semester&&x.feeType===r.feeType));a.push(r);store(a);}
+const formHTML=(p,full)=>`<div class="grid">
+<label>Student ID<input id="${p}Id" placeholder="e.g. STU001"></label>
+${full?`<label>Student name<input id="${p}Name" placeholder="Full name"></label>`:''}
+<label>Semester<select id="${p}Sem">${[1,2,3,4,5,6,7,8].map(n=>`<option>${n}</option>`).join('')}</select></label>
+<label>Fee type<select id="${p}Type"><option>Tuition</option><option>Hostel</option></select></label>
+<label>Amount (PKR)<input id="${p}Amt" type="number" min="0" placeholder="45000"></label>
+<label>Payment date<input id="${p}Date" type="date"></label>
+${full?`<label>Bank slip no.<input id="${p}Slip" placeholder="optional"></label>`:''}</div>`;
+function readForm(p){const v=k=>($(p+k)?$(p+k).value:'').trim();
+  return {studentId:v('Id').toUpperCase(),name:v('Name'),semester:v('Sem'),feeType:v('Type'),amount:v('Amt'),date:v('Date'),slip:v('Slip')};}
+
+// ---------- Wallet ----------
+async function ensureFuji(){
+  const id=await ethereum.request({method:'eth_chainId'});
+  if(id===FUJI.chainId)return;
+  try{await ethereum.request({method:'wallet_switchEthereumChain',params:[{chainId:FUJI.chainId}]});}
+  catch(e){if(e.code===4902||e.code===-32603)await ethereum.request({method:'wallet_addEthereumChain',params:[FUJI]});else throw e;}
+}
+async function connect(){
+  if(!window.ethereum)return msg('msgTop','MetaMask not found. Open this page in the Chrome profile where MetaMask is installed.','bad');
+  try{
+    const accs=await ethereum.request({method:'eth_requestAccounts'});account=accs[0];
+    await ensureFuji();
+    signer=await new ethers.BrowserProvider(window.ethereum).getSigner();
+    let role='';
+    if(validAddr()){try{const ad=await readC().admin();role=ad.toLowerCase()===account.toLowerCase()?' - admin wallet, you can add receipts':' - not the admin wallet, you can only view and verify';}
+      catch(e){role=' - no FeeProof contract found at the saved address';}}
+    $('who').textContent='Connected: '+account.slice(0,6)+'...'+account.slice(-4)+' on Avalanche Fuji'+role;
+    msg('msgTop','','');
+  }catch(e){msg('msgTop',nice(e),'bad');}
+}
+if(window.ethereum){ethereum.on('accountsChanged',()=>location.reload());ethereum.on('chainChanged',()=>location.reload());}
+
+// ---------- Admin: add receipt ----------
+async function addReceipt(){
+  const o='adminMsg',r=readForm('a');
+  if(!r.studentId||!r.amount||!r.date)return msg(o,'Fill in Student ID, Amount and Payment date.','warn');
+  if(needAddr(o))return;
+  if(!signer)return msg(o,'Press Connect MetaMask first.','warn');
+  r.hash=hashOf(r);
+  try{
+    await ensureFuji();
+    signer=await new ethers.BrowserProvider(window.ethereum).getSigner();
+    const [exists]=await readC().verify(r.hash);
+    if(exists){upsert(r);return msg(o,'This receipt is already on the blockchain. Details saved in this browser too.','ok');}
+    msg(o,'Confirm the transaction in MetaMask...','warn');
+    const tx=await new ethers.Contract(getAddr(),ABI,signer).addReceipt(r.hash);
+    msg(o,'Sent. Waiting for the network to confirm...','warn');
+    await tx.wait();
+    upsert(r);
+    msg(o,`Receipt stamped on Fuji.<div class="fp">Fingerprint: ${r.hash}</div><a target="_blank" rel="noopener" href="https://testnet.snowtrace.io/tx/${tx.hash}">View transaction on Snowtrace</a>`,'ok');
+  }catch(e){msg(o,nice(e),'bad');}
+}
+
+// ---------- Student / clearance ----------
+const TYPES=['Tuition','Hostel'];
+async function buildGrid(id){
+  const recs=load().filter(r=>r.studentId===id);
+  const jobs=[];
+  for(let s=1;s<=8;s++)for(const t of TYPES)jobs.push({s,t});
+  const cells=await Promise.all(jobs.map(async({s,t})=>{
+    const r=recs.find(x=>String(x.semester)===String(s)&&x.feeType===t);
+    if(!r)return{s,t,st:'none'};
+    const [ok]=await readC().verify(hashOf(r));
+    return{s,t,r,st:ok?'ok':'bad'};
+  }));
+  return{recs,cells,name:recs[0]?recs[0].name:'',paid:cells.filter(c=>c.st==='ok').length};
+}
+function badge(c,skipHostel){
+  if(skipHostel&&c.t==='Hostel')return '<span class="stamp none">Not required</span>';
+  if(c.st==='ok')return `<span class="stamp ok">VERIFIED</span><small>PKR ${esc(c.r.amount)} on ${esc(c.r.date)}</small>`;
+  if(c.st==='bad')return '<span class="stamp bad">TAMPERED OR NOT ON CHAIN</span>';
+  return '<span class="stamp none">No record</span>';
+}
+function gridHTML(g,skipHostel){
+  let h='<table><tr><th>Semester</th><th>Tuition</th><th>Hostel</th></tr>';
+  for(let s=1;s<=8;s++){h+=`<tr><td>Semester ${s}</td>`;
+    for(const t of TYPES)h+='<td>'+badge(g.cells.find(x=>x.s===s&&x.t===t),skipHostel)+'</td>';
+    h+='</tr>';}
+  return h+'</table>';
+}
+async function showStudent(){
+  const id=$('sId').value.trim().toUpperCase();
+  if(!id)return msg('sMsg','Enter a Student ID.','warn');
+  if(needAddr('sMsg'))return;
+  msg('sMsg','Checking the blockchain...','warn');$('sOut').innerHTML='';
+  try{
+    const g=await buildGrid(id);
+    if(!g.recs.length)return msg('sMsg','No records for '+esc(id)+' in this browser yet. Add receipts in the Add receipt tab.','warn');
+    msg('sMsg','','');
+    $('sOut').innerHTML=`<h3>${esc(g.name||id)}</h3><p><b>${g.paid} of 16</b> fees verified on the blockchain</p>`+gridHTML(g,false);
+  }catch(e){msg('sMsg',nice(e),'bad');}
+}
+async function report(){
+  const id=$('cId').value.trim().toUpperCase(),skip=$('noHostel').checked;
+  if(!id)return msg('cMsg','Enter a Student ID.','warn');
+  if(needAddr('cMsg'))return;
+  msg('cMsg','Checking all 8 semesters...','warn');$('cOut').innerHTML='';
+  try{
+    const g=await buildGrid(id);
+    const missing=g.cells.filter(c=>c.st!=='ok'&&!(skip&&c.t==='Hostel')).map(c=>`Semester ${c.s} ${c.t}`);
+    const cleared=g.recs.length>0&&!missing.length;
+    msg('cMsg',`<button onclick="window.print()">Print report</button>`,'');
+    $('cOut').innerHTML=`<h2>Fee clearance report</h2>
+      <p><b>${esc(g.name||id)}</b> (${esc(id)}) - generated ${new Date().toLocaleString()}</p>
+      <p><span class="stamp big ${cleared?'ok':'bad'}">${cleared?'CLEARED':'INCOMPLETE'}</span></p>
+      ${gridHTML(g,skip)}
+      ${missing.length?`<p><b>Missing or invalid:</b> ${missing.map(esc).join(', ')}</p>`:'<p>All required fees are verified on the blockchain.</p>'}
+      <div id="qr" style="margin:12px 0"></div>
+      <div class="fp">Contract (Avalanche Fuji): ${esc(getAddr())}</div>`;
+    if(window.QRCode)new QRCode($('qr'),{text:`FeeProof|${id}|${cleared?'CLEARED':'INCOMPLETE'}|${getAddr()}|fuji`,width:110,height:110});
+  }catch(e){msg('cMsg',nice(e),'bad');}
+}
+
+// ---------- Verify ----------
+async function doVerify(){
+  const r=readForm('v');
+  if(!r.studentId||!r.amount||!r.date)return $('vOut').innerHTML='<div class="msg warn">Fill in Student ID, Amount and Payment date.</div>';
+  if(!validAddr())return $('vOut').innerHTML='<div class="msg warn">Paste your contract address at the top first.</div>';
+  $('vOut').innerHTML='<div class="msg warn">Checking the blockchain...</div>';
+  try{
+    const h=hashOf(r),[ok,ts]=await readC().verify(h);
+    $('vOut').innerHTML=ok
+      ?`<p><span class="stamp big ok">VALID</span></p><p>Recorded on the blockchain on ${new Date(Number(ts)*1000).toLocaleString()}.</p><div class="fp">${h}</div>`
+      :`<p><span class="stamp big bad">TAMPERED OR NOT FOUND</span></p><p>No receipt with these exact details exists on the blockchain. Changing even one digit changes the fingerprint completely.</p><div class="fp">${h}</div>`;
+  }catch(e){$('vOut').innerHTML='<div class="msg bad">'+nice(e)+'</div>';}
+}
+function fillLast(){
+  const a=load();if(!a.length)return;const r=a[a.length-1];
+  $('vId').value=r.studentId;$('vSem').value=r.semester;$('vType').value=r.feeType;$('vAmt').value=r.amount;$('vDate').value=r.date;
+}
+
+// ---------- Wire up ----------
+$('formA').innerHTML=formHTML('a',true);$('formV').innerHTML=formHTML('v',false);
+const today=new Date().toISOString().slice(0,10);$('aDate').value=today;$('vDate').value=today;
+if(validAddr())$('addr').value=getAddr();
+else msg('msgTop','Step 1: paste your FeeProof contract address above and press Save address.','warn');
+$('saveAddr').onclick=()=>{const a=$('addr').value.trim();
+  if(!ethers.isAddress(a))return msg('msgTop','That is not a valid address. It starts with 0x and has 42 characters in total.','bad');
+  localStorage.setItem('fp_addr',a);msg('msgTop','Address saved. <a target="_blank" rel="noopener" href="https://testnet.snowtrace.io/address/'+a+'">Open on Snowtrace</a>','ok');};
+$('connect').onclick=connect;$('btnAdd').onclick=addReceipt;$('btnStudent').onclick=showStudent;
+$('btnClear').onclick=report;$('btnVerify').onclick=doVerify;$('btnLast').onclick=fillLast;
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{
+  document.querySelectorAll('nav button,.tab').forEach(x=>x.classList.remove('on'));
+  b.classList.add('on');$('t-'+b.dataset.tab).classList.add('on');});
+</script>
+</body>
+</html>
